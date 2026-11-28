@@ -3,7 +3,9 @@ import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "Astro.js" as Astro
 import "Model.js" as Model
+import "Observances.js" as Observances
 
 // Native clock popout, restyled only with Omarchy's own palette and metrics.
 Panel {
@@ -37,8 +39,15 @@ Panel {
 
     property int viewYear: today.getFullYear()
     property int viewMonth: today.getMonth()
+    property int selectedBsDay: todayBs ? todayBs.day : 1
     readonly property bool viewingCurrentMonth: bsMode && todayBs ? viewYear === todayBs.year && viewMonth === todayBs.month : viewYear === today.getFullYear() && viewMonth === today.getMonth()
     readonly property var weeks: bsMode ? Model.bsMonthGrid(viewYear, viewMonth, todayKey) : Model.monthGrid(viewYear, viewMonth, weekStart, todayKey)
+    readonly property var holidayMarks: buildHolidayMarks()
+    readonly property var selectedBsAd: bsMode ? Model.bsToAd(viewYear, viewMonth, selectedBsDay) : null
+    readonly property var selectedObservances: selectedBsAd ? holidayMarks[Model.bsKey(viewYear, viewMonth, selectedBsDay)] || [] : []
+    readonly property bool selectedSaturday: selectedBsAd ? selectedBsAd.getUTCDay() === 6 : false
+    readonly property bool selectedPublicHoliday: selectedSaturday || Observances.isHoliday(selectedObservances)
+    readonly property string selectedObservanceText: selectedBsDayText()
 
     readonly property int cellWidth: Style.space(56)
     readonly property int cellHeight: Style.space(34)
@@ -48,6 +57,58 @@ Panel {
     readonly property int gridWidth: weekColumnWidth + weekGutterWidth + cellSpacing + 7 * cellWidth + 6 * cellSpacing
     property bool _opened: false
     property bool opened: _opened
+
+    function buildHolidayMarks() {
+        var marks = {};
+        if (!root.bsMode)
+            return marks;
+        for (var w = 0; w < root.weeks.length; w++) {
+            for (var d = 0; d < root.weeks[w].days.length; d++) {
+                var cell = root.weeks[w].days[d];
+                if (!cell.inMonth)
+                    continue;
+                var ad = Model.bsToAd(cell.year, cell.month, cell.day);
+                if (!ad)
+                    continue;
+                var gregorian = {
+                    year: ad.getUTCFullYear(),
+                    month: ad.getUTCMonth() + 1,
+                    day: ad.getUTCDate()
+                };
+                var bikram = {
+                    year: cell.year,
+                    month: cell.month + 1,
+                    day: cell.day
+                };
+                var tithi = Astro.tithiForDate(gregorian.year, gregorian.month, gregorian.day);
+                var entries = Observances.forDate(bikram, gregorian, tithi);
+                if (entries.length)
+                    marks[cell.key] = entries;
+            }
+        }
+        return marks;
+    }
+
+    function selectedBsDayText() {
+        if (!root.selectedBsAd)
+            return "";
+        var labels = [];
+        if (root.selectedSaturday)
+            labels.push("शनिबार (साप्ताहिक बिदा)");
+        var summary = Observances.summary(root.selectedObservances, "Nepali");
+        if (summary)
+            labels.push(summary);
+        return labels.join(" · ");
+    }
+
+    function holidayMarkColor(entries, weekday) {
+        if (weekday === 6 || Observances.isHoliday(entries))
+            return Color.urgent;
+        for (var i = 0; i < entries.length; i++)
+            if (entries[i].kind === Observances.OBSERVANCE)
+                return Color.accent;
+        return Qt.darker(root.contentForeground, 1.4);
+    }
 
     function persistSettings(values) {
         var entry = {
@@ -81,6 +142,7 @@ Panel {
         if (root.bsMode && root.todayBs) {
             root.viewYear = root.todayBs.year;
             root.viewMonth = root.todayBs.month;
+            root.selectedBsDay = root.todayBs.day;
         } else {
             root.viewYear = root.today.getFullYear();
             root.viewMonth = root.today.getMonth();
@@ -93,6 +155,7 @@ Panel {
             if (nextBs) {
                 viewYear = nextBs.year;
                 viewMonth = nextBs.month;
+                selectedBsDay = Math.min(selectedBsDay, Model.bsDaysInMonth(nextBs.year, nextBs.month));
             }
         } else {
             var nextAd = Model.stepMonth(viewYear, viewMonth, delta);
@@ -382,7 +445,7 @@ Panel {
                                         verticalAlignment: Text.AlignVCenter
                                         textFormat: Text.PlainText
                                         text: root.weekdayLabel(modelData)
-                                        color: Qt.darker(root.contentForeground, 1.5)
+                                        color: root.bsMode && modelData === 6 ? Color.urgent : Qt.darker(root.contentForeground, 1.5)
                                         font.family: root.contentFontFamily
                                         font.pixelSize: root.bsMode ? Style.font.caption * 0.82 : Style.font.caption
                                         font.bold: true
@@ -420,26 +483,78 @@ Panel {
 
                                         Rectangle {
                                             required property var modelData
+                                            readonly property var observances: root.bsMode ? (root.holidayMarks[modelData.key] || []) : []
+                                            readonly property bool weeklyHoliday: root.bsMode && modelData.weekday === 6
+                                            readonly property bool publicHoliday: weeklyHoliday || Observances.isHoliday(observances)
+                                            readonly property color markColor: root.holidayMarkColor(observances, modelData.weekday)
                                             width: root.cellWidth
                                             height: root.cellHeight
                                             radius: Style.cornerRadius
                                             color: "transparent"
-                                            border.width: modelData.today ? Style.spacing.hairline : 0
+                                            border.width: modelData.today || (root.bsMode && modelData.inMonth && modelData.day === root.selectedBsDay) ? Style.spacing.hairline : 0
                                             border.color: Style.normalBorderFor(root.contentForeground, Color.accent)
+
+                                            TapHandler {
+                                                enabled: root.bsMode && parent.modelData.inMonth
+                                                onTapped: root.selectedBsDay = parent.modelData.day
+                                            }
 
                                             Text {
                                                 anchors.centerIn: parent
                                                 textFormat: Text.PlainText
                                                 text: root.dayText(modelData.day)
-                                                color: modelData.inMonth ? (modelData.weekend ? Qt.darker(root.contentForeground, 1.45) : root.contentForeground) : Qt.darker(root.contentForeground, 2.2)
+                                                color: parent.publicHoliday ? Color.urgent : modelData.inMonth ? (modelData.weekend ? Qt.darker(root.contentForeground, 1.45) : root.contentForeground) : Qt.darker(root.contentForeground, 2.2)
                                                 font.family: root.contentFontFamily
                                                 font.pixelSize: Style.font.body
-                                                font.bold: modelData.today
+                                                font.bold: modelData.today || (root.bsMode && modelData.inMonth && modelData.day === root.selectedBsDay) || parent.publicHoliday
+                                            }
+
+                                            Rectangle {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                anchors.bottom: parent.bottom
+                                                anchors.bottomMargin: Style.space(3)
+                                                width: Style.space(3)
+                                                height: width
+                                                radius: width / 2
+                                                color: parent.markColor
+                                                visible: root.bsMode && modelData.inMonth && parent.observances.length > 0
                                             }
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    Column {
+                        width: root.gridWidth
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: Style.space(2)
+                        visible: root.bsMode
+
+                        Text {
+                            width: parent.width
+                            textFormat: Text.PlainText
+                            text: root.dayText(root.selectedBsDay) + " " + Model.NEPALI_MONTHS_NP[root.viewMonth] + " " + root.dayText(root.viewYear)
+                                + " · " + root.bsWeekdayNames[root.selectedBsAd ? root.selectedBsAd.getUTCDay() : 0]
+                                + (root.selectedBsAd ? " · " + root.selectedBsAd.getUTCDate() + " " + root.adLocale.monthName(root.selectedBsAd.getUTCMonth() + 1, Locale.ShortFormat) + " " + root.selectedBsAd.getUTCFullYear() : "")
+                            color: root.contentForeground
+                            font.family: root.contentFontFamily
+                            font.pixelSize: Style.font.caption
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: parent.width
+                            visible: root.selectedObservanceText !== ""
+                            textFormat: Text.PlainText
+                            text: root.selectedObservanceText
+                            color: root.selectedPublicHoliday ? Color.urgent : Color.accent
+                            font.family: root.contentFontFamily
+                            font.pixelSize: Style.font.caption
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
                         }
                     }
 

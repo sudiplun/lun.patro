@@ -51,6 +51,13 @@ Set these through the widget's settings UI, or directly in `shell.json` under th
 | `calendarMode`              | string  | `"bs"`                         | Calendar used for the popup/date display: `"bs"` (Bikram Sambat) or `"ad"` (Gregorian). |
 | `format` / `verticalFormat` | string  | inherited from `omarchy.clock` | Date/time format string cycled with right-click, same as the stock clock widget.        |
 
+In BS mode, Saturdays and public holidays are shown in red. Other observances
+and tithi markers get a dot, and selecting a day shows its Gregorian date and
+Nepali event names below the grid. The observance list and sunrise tithi
+calculation are adapted from [yogeshojha/patro](https://github.com/yogeshojha/patro).
+That list covers fixed observances and lunar markers; it does not yet resolve
+Dashain, Tihar, or Teej festival dates.
+
 ## Credits
 
 - Based on Omarchy's built-in `omarchy.clock` widget (see the `omarchy.clonedFrom` field in `manifest.json`).

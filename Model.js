@@ -144,10 +144,12 @@ function bsMonthGrid(year, month, todayKey) {
     for (var d = 0; d < 7; d++) {
       if (!cursor) return weeks
       var key = bsKey(cursor.year, cursor.month, cursor.day)
+      var gregorianDate = bsToAd(cursor.year, cursor.month, cursor.day)
       // BS grids are Sunday-first. Use the Thursday in each displayed row
       // as the ISO-week anchor, matching the AD calendar's week labels.
-      if (d === 4) weekAnchor = bsToAd(cursor.year, cursor.month, cursor.day)
+      if (d === 4) weekAnchor = gregorianDate
       days.push({ key:key, year:cursor.year, month:cursor.month, day:cursor.day,
+        weekday: gregorianDate ? gregorianDate.getUTCDay() : d,
         inMonth: cursor.year === year && cursor.month === month,
         weekend: d === 0 || d === 6, today: key === String(todayKey || "") })
       cursor = bsAddDays(cursor.year, cursor.month, cursor.day, 1)
@@ -432,6 +434,7 @@ if (typeof module !== "undefined") {
     bsMonthGrid: bsMonthGrid,
     bsKey: bsKey,
     stepBsMonth: stepBsMonth,
+    bsDaysInMonth: bsDaysInMonth,
     nepaliDateLabel: nepaliDateLabel,
     toDevanagari: toDevanagari
   }
