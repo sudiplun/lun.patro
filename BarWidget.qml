@@ -1,6 +1,4 @@
 import QtQuick
-import Quickshell
-import Quickshell.Io
 import qs.Commons
 import qs.Ui
 import "Model.js" as Model
@@ -32,8 +30,10 @@ BarWidget {
 
     // A seconds label needs the clock to tick sixty times as often, and a
     // repaint a second is a price only the formats that print seconds pay.
-    readonly property bool showsSeconds: Model.clockNeedsSeconds(activeFormat)
-    readonly property string displayText: formatted(displayDate)
+    readonly property bool showsSeconds: nepaliText === "" && Model.clockNeedsSeconds(activeFormat)
+    // The BS date replaces the whole label, so there is no format to cycle.
+    readonly property string nepaliText: setting("showNepali", false) === true ? Model.nepaliDateLabel(displayDate) : ""
+    readonly property string displayText: nepaliText === "" ? formatted(displayDate) : vertical ? nepaliText.split(" ").join("\n") : nepaliText
     readonly property var verticalLines: displayText.split("\n")
 
     function refresh() {
@@ -42,7 +42,17 @@ BarWidget {
             panelLoader.item.refresh();
     }
 
+    // Catch up after a suspend or a changed clock without moving a month the
+    // user is browsing, which refresh() would.
+    function resync() {
+        clock.resync();
+        if (panelLoader.item && panelLoader.item.resync)
+            panelLoader.item.resync();
+    }
+
     function cycleFormat() {
+        if (nepaliText !== "")
+            return;
         var current = String(configuredFormat);
         var next = Model.nextClockFormat(formatRing, current);
         if (next === "" || next === current)
@@ -62,8 +72,18 @@ BarWidget {
             root.bar.shell.updateEntryInline(root.moduleName, entry);
     }
 
+    // Day and month names follow the Omarchy language, not the system locale,
+    // which only catches up at the next login.
+    readonly property var formatLocale: Qt.locale(I18n.formatLocale)
+
+    // The ISO week goes in as a literal, so its digits are localized here the
+    // way Qt localizes the rest of the format.
     function formatted(date) {
-        return Qt.formatDateTime(date, activeFormat.replace(/ww/g, Model.isoWeekLiteral(date.getFullYear(), date.getMonth(), date.getDate())));
+        var week = Model.isoWeekLiteral(date.getFullYear(), date.getMonth(), date.getDate());
+        week = week.split("").map(function (digit) {
+            return I18n.formatNumber(digit);
+        }).join("");
+        return date.toLocaleString(root.formatLocale, activeFormat.replace(/ww/g, week));
     }
 
     // ---- Calendar popup. Shape contract for shell.summon/hide/toggle
@@ -133,9 +153,9 @@ BarWidget {
     onBarChanged: injectPanel()
     onSettingsChanged: injectPanel()
 
-    SystemClock {
+    WallClock {
         id: clock
-        precision: root.showsSeconds ? SystemClock.Seconds : SystemClock.Minutes
+        step: root.showsSeconds ? 1000 : 60000
         onDateChanged: root.displayDate = date
     }
 
@@ -150,11 +170,14 @@ BarWidget {
         }
     }
 
-    IpcHandler {
+    ShellIpc {
         target: "lun.patro"
 
         function refresh(): void {
             root.broadcast("refresh");
+        }
+        function resync(): void {
+            root.broadcast("resync");
         }
         function cycleFormat(): void {
             root.cycleFormat();
@@ -190,6 +213,9 @@ BarWidget {
         horizontalMargin: 8.75
         verticalPadding: 8.75
         tooltipText: strings.t("tooltip.toggleFormat")
+        // The clock is text to read, not an icon to press, so a click never
+        // shrinks it.
+        pressFeedbackButtons: Qt.NoButton
 
         onPressed: function (b) {
             if (b === Qt.RightButton)

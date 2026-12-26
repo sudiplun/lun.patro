@@ -125,5 +125,30 @@ for (let month = 0; month < 12; month++) {
   }), "bsMonthGrid month " + month + ": week numbers run in order")
 }
 
+// ---- BS grid in any timezone ----
+// Runs again west of Greenwich, where a UTC midnight is still the day before.
+const savedZone = process.env.TZ
+;["Asia/Kathmandu", "America/New_York", "America/Santiago"].forEach(function (zone) {
+  process.env.TZ = zone
+  const days = Model.bsMonthGrid(2083, 8, "")[1].days
+  assertEqual(days.map(function (day) { return day.day }).join(), "5,6,7,8,9,10,11", "bsMonthGrid in " + zone + ": days advance")
+  assertEqual(days.map(function (day) { return day.weekday }).join(), "0,1,2,3,4,5,6", "bsMonthGrid in " + zone + ": starts on Sunday")
+  const keys = Model.monthGrid(2026, 8, 0, "").reduce(function (all, week) { return all.concat(week.days.map(function (day) { return day.key })) }, [])
+  assertEqual(new Set(keys).size, 42, "monthGrid in " + zone + ": no repeated dates")
+})
+if (savedZone === undefined) delete process.env.TZ
+else process.env.TZ = savedZone
+
+// ---- BS year progress ----
+assertEqual(Model.bsYearProgress(2083, 0, 1), 0, "bsYearProgress: 1 Baisakh -> 0")
+assertEqual(Math.round(Model.bsYearProgress(2083, 11, Model.bsDaysInMonth(2083, 11)) * 100), 100, "bsYearProgress: last of Chaitra -> 100%")
+assertEqual(Math.round(Model.bsYearProgress(2083, 8, 11) * 100), 70, "bsYearProgress: 11 Poush 2083 is 70%")
+
+// ---- Seconds ----
+assert(Model.clockNeedsSeconds("HH:mm:ss"), "clockNeedsSeconds: ss prints seconds")
+assert(!Model.clockNeedsSeconds("dddd HH:mm"), "clockNeedsSeconds: HH:mm does not")
+assert(!Model.clockNeedsSeconds("HH:mm 'Sats'"), "clockNeedsSeconds: quoted text does not count")
+assertEqual(Model.msUntilNextTick(61000, 60000), 59000, "msUntilNextTick: next whole minute")
+
 console.log("\n" + (failures === 0 ? "ALL TESTS PASSED" : failures + " TEST(S) FAILED"))
 process.exit(failures === 0 ? 0 : 1)
