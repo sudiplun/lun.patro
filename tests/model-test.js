@@ -111,5 +111,19 @@ const todayCell = grid.some(function (week) {
 })
 assert(todayCell, "monthGrid: marks today")
 
+// ---- BS week numbers count from 1 Baisakh, not 1 January ----
+const poush = Model.bsMonthGrid(2083, 8, Model.bsKey(2083, 8, 11))
+const poushWeek = poush.filter(function (week) {
+  return week.days.some(function (day) { return day.today })
+})[0]
+assertEqual(poushWeek.week, 37, "bsMonthGrid: 11 Poush 2083 is in week 37")
+assertEqual(Model.bsMonthGrid(2083, 0, "")[0].week, 1, "bsMonthGrid: Baisakh opens in week 1")
+for (let month = 0; month < 12; month++) {
+  const weeks = Model.bsMonthGrid(2083, month, "")
+  assert(weeks.every(function (week, i) {
+    return i === 0 || week.week === weeks[i - 1].week + 1 || week.week === 1
+  }), "bsMonthGrid month " + month + ": week numbers run in order")
+}
+
 console.log("\n" + (failures === 0 ? "ALL TESTS PASSED" : failures + " TEST(S) FAILED"))
 process.exit(failures === 0 ? 0 : 1)

@@ -133,6 +133,15 @@ function stepBsMonth(year, month, delta) {
   return BS_MONTH_LENGTHS[nextYear] ? { year: nextYear, month: nextMonth } : null
 }
 
+// Week of the BS year for the Sunday-first week ending on this Saturday.
+// Week 1 is the one containing 1 Baisakh, even when it opens in Chaitra.
+function bsWeek(year, month, day) {
+  var newYear = bsToAd(year, 0, 1)
+  var date = bsToAd(year, month, day)
+  if (!newYear || !date) return ""
+  return Math.floor(Math.round((date - newYear) / 86400000) / 7) + 1
+}
+
 function bsMonthGrid(year, month, todayKey) {
   var first = bsToAd(year, month, 1)
   if (!first) return []
@@ -140,21 +149,19 @@ function bsMonthGrid(year, month, todayKey) {
   var weeks = []
   for (var w = 0; w < 6; w++) {
     var days = []
-    var weekAnchor = null
+    var lastDay = null
     for (var d = 0; d < 7; d++) {
       if (!cursor) return weeks
       var key = bsKey(cursor.year, cursor.month, cursor.day)
       var gregorianDate = bsToAd(cursor.year, cursor.month, cursor.day)
-      // BS grids are Sunday-first. Use the Thursday in each displayed row
-      // as the ISO-week anchor, matching the AD calendar's week labels.
-      if (d === 4) weekAnchor = gregorianDate
+      lastDay = cursor
       days.push({ key:key, year:cursor.year, month:cursor.month, day:cursor.day,
         weekday: gregorianDate ? gregorianDate.getUTCDay() : d,
         inMonth: cursor.year === year && cursor.month === month,
         weekend: d === 0 || d === 6, today: key === String(todayKey || "") })
       cursor = bsAddDays(cursor.year, cursor.month, cursor.day, 1)
     }
-    weeks.push({ week: weekAnchor ? isoWeek(weekAnchor.getFullYear(), weekAnchor.getMonth(), weekAnchor.getDate()) : "", days:days })
+    weeks.push({ week: bsWeek(lastDay.year, lastDay.month, lastDay.day), days:days })
   }
   return weeks
 }
@@ -413,6 +420,7 @@ if (typeof module !== "undefined") {
     toggledWeekStart: toggledWeekStart,
     weekdayOrder: weekdayOrder,
     isoWeek: isoWeek,
+    bsWeek: bsWeek,
     dayOfYear: dayOfYear,
     daysInYear: daysInYear,
     yearProgress: yearProgress,
