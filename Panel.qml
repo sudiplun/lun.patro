@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -43,11 +42,13 @@ Panel {
     readonly property int dayFontSize: bsMode ? Style.font.heading : Style.font.title
     // Spacing would break the headline that joins Devanagari letters.
     readonly property real labelSpacing: bsMode ? 0 : 1
-    readonly property int weekStart: bsMode ? 0 : Model.normalizedWeekStart(setting("weekStartDay", null), Qt.locale().firstDayOfWeek)
+    readonly property int weekStart: bsMode ? 0 : Model.normalizedWeekStart(setting("weekStartDay", null), Qt.locale(Commons.I18n.formatLocale).firstDayOfWeek)
     readonly property var weekdays: bsMode ? [0, 1, 2, 3, 4, 5, 6] : Model.weekdayOrder(weekStart)
     readonly property var adLocale: Qt.locale("en_US")
     readonly property var bsWeekdayNames: ["आइतबार", "सोमबार", "मंगलबार", "बुधबार", "बिहीबार", "शुक्रबार", "शनिबार"]
 
+    // A wheel notch steps one month; a touchpad's smaller deltas add up to one.
+    property real wheelAccumulator: 0
     property int viewYear: today.getFullYear()
     property int viewMonth: today.getMonth()
     property int selectedBsDay: todayBs ? todayBs.day : 1
@@ -66,11 +67,20 @@ Panel {
     readonly property bool summaryPublicHoliday: summarySaturday || Observances.isHoliday(summaryObservances)
     readonly property string summaryObservanceText: summaryBsDayText()
     readonly property int summaryAdDay: hoveredAdDay > 0 ? hoveredAdDay : (selectedAdDayPinned ? selectedAdDay : 0)
-    readonly property var summaryAdDate: !bsMode && summaryAdDay > 0 ? new Date(viewYear, viewMonth, summaryAdDay) : null
+    readonly property var summaryAdDate: !bsMode && summaryAdDay > 0 ? new Date(viewYear, viewMonth, summaryAdDay, 12) : null
     readonly property var summaryAdObservances: summaryAdDay > 0 ? holidayMarks[Model.dateKey(viewYear, viewMonth, summaryAdDay)] || [] : []
     readonly property bool summaryAdSaturday: summaryAdDate ? summaryAdDate.getDay() === 6 : false
     readonly property bool summaryAdPublicHoliday: summaryAdSaturday || Observances.isHoliday(summaryAdObservances)
     readonly property string summaryAdObservanceText: summaryAdDayText()
+
+    // Pinned to today, not to the month being browsed.
+    readonly property real yearDone: bsMode && todayBs ? Model.bsYearProgress(todayBs.year, todayBs.month, todayBs.day) : Model.yearProgress(today.getFullYear(), today.getMonth(), today.getDate())
+    // The same settings as omarchy.clock: a Gregorian birth year and a life
+    // expectancy. Without a birth year the life rail stays hidden.
+    readonly property int birthYear: Model.parseBirthYear(setting("birthYear", 0), today.getFullYear())
+    readonly property int lifeExpectancy: Model.parseLifeExpectancy(setting("lifeExpectancy", 0))
+    readonly property int age: Model.ageFromBirthYear(birthYear, today.getFullYear())
+    property bool editingLife: false
 
     readonly property int cellWidth: Style.space(56)
     readonly property int cellHeight: Style.space(34)
@@ -97,7 +107,7 @@ Panel {
                     bikram = { year: cell.year, month: cell.month + 1, day: cell.day };
                 } else {
                     gregorian = { year: cell.year, month: cell.month + 1, day: cell.day };
-                    var bs = Model.bsDateFor(new Date(cell.year, cell.month, cell.day));
+                    var bs = Model.bsDateFor(new Date(cell.year, cell.month, cell.day, 12));
                     bikram = bs ? { year: bs.year, month: bs.month + 1, day: bs.day } : null;
                 }
                 var tithi = Astro.tithiForDate(gregorian.year, gregorian.month, gregorian.day);
@@ -209,6 +219,62 @@ Panel {
         }
     }
 
+    // BS weeks always start on Sunday, so this only applies to the AD calendar.
+    function toggleWeekStart() {
+        if (root.bsMode)
+            return;
+        root.persistSettings({
+            weekStartDay: Model.weekStartSettingName(Model.toggledWeekStart(root.weekStart))
+        });
+    }
+
+    function startEditingLife() {
+        root.editingLife = true;
+        bornField.text = root.birthYear > 0 ? String(root.birthYear) : "";
+        expectancyField.text = String(root.lifeExpectancy);
+        Qt.callLater(function () {
+            bornField.selectAll();
+            bornField.forceActiveFocus();
+        });
+    }
+
+    function stopEditingLife() {
+        if (!root.editingLife)
+            return;
+        root.editingLife = false;
+        keyCatcher.forceActiveFocus();
+    }
+
+    // An empty birth year puts the life rail away again.
+    function commitLife() {
+        var born = Model.parseBirthYear(bornField.text, root.today.getFullYear());
+        var span = Model.parseLifeExpectancy(expectancyField.text);
+        if (born !== root.birthYear || span !== root.lifeExpectancy)
+            root.persistSettings({
+                birthYear: born,
+                lifeExpectancy: span
+            });
+        root.stopEditingLife();
+    }
+
+    // Tab hops to the other field, Enter saves the pair, Escape drops it.
+    function handleLifeKey(event, other) {
+        if (event.key === Qt.Key_Escape)
+            root.stopEditingLife();
+        else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+            root.commitLife();
+        else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+            other.selectAll();
+            other.forceActiveFocus();
+        } else
+            return;
+        event.accepted = true;
+    }
+
+    function percentText(fraction) {
+        return root.dayText(Math.round(fraction * 100)) + "%";
+    }
+
     function weekdayLabel(day) {
         return root.bsMode ? root.bsWeekdayNames[day] : String(root.adLocale.dayName(day, Locale.ShortFormat)).toUpperCase();
     }
@@ -246,6 +312,7 @@ Panel {
     // the panel controller itself so an outside click cannot get lost in the
     // bar-widget wrapper.
     function dismissPopup() {
+        stopEditingLife();
         _opened = false;
         popup.open = false;
         setCenterHoverRevealSuppressed(false);
@@ -270,6 +337,10 @@ Panel {
         goToToday();
     }
 
+    function resync() {
+        clock.resync();
+    }
+
     function switchPanel(direction) {
         return bar && typeof bar.switchPanelFrom === "function" ? bar.switchPanelFrom(barIdentity, direction) : false;
     }
@@ -281,12 +352,16 @@ Panel {
 
     Component.onCompleted: goToToday()
 
-    SystemClock {
-        precision: SystemClock.Minutes
+    WallClock {
+        id: clock
         onDateChanged: {
+            // Only a new day matters here. Going back to today on every tick
+            // would drop the hovered or selected day once a minute.
+            if (Model.keyForDate(clock.date) === Model.keyForDate(root.today))
+                return;
             var followed = root.viewingCurrentMonth;
-            root.today = date;
-            if (followed && !root.selectedBsDayPinned)
+            root.today = clock.date;
+            if (followed && !root.selectedBsDayPinned && !root.selectedAdDayPinned)
                 root.goToToday();
         }
     }
@@ -305,6 +380,7 @@ Panel {
         PanelKeyCatcher {
             id: keyCatcher
             anchors.fill: parent
+            blocked: root.editingLife
             onMoveRequested: function (dx, dy) {
                 if (dx !== 0)
                     root.moveMonth(dx);
@@ -321,6 +397,12 @@ Panel {
                     root.moveMonth(-1);
                 else if (t === "]")
                     root.moveMonth(1);
+                else if (t === "{")
+                    root.moveMonth(-12);
+                else if (t === "}")
+                    root.moveMonth(12);
+                else if (t === "w" || t === "W")
+                    root.toggleWeekStart();
                 else if (t === "t" || t === "T")
                     root.goToToday();
                 else if (t === "b" || t === "B")
@@ -330,18 +412,20 @@ Panel {
             }
 
             Flickable {
+                id: calendarScroll
                 anchors.fill: parent
                 contentWidth: calendarColumn.width
                 contentHeight: calendarColumn.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                interactive: contentHeight > height
+                interactive: contentHeight > height || contentWidth > width
 
                 Column {
                     id: calendarColumn
-                    // Keep content independent of Flickable's contentWidth; binding it
-                    // back to the viewport creates a width loop during popup mapping.
-                    width: Style.space(560)
+                    // The viewport is narrower than the card by its padding, so follow
+                    // it to stay centered, but scroll rather than clip the grid. Never
+                    // bind this to contentWidth, which would loop.
+                    width: Math.max(calendarScroll.width, root.gridWidth)
                     spacing: Style.space(10)
 
                     Item {
@@ -411,7 +495,7 @@ Panel {
                             color: theme.accent
                             Behavior on x {
                                 NumberAnimation {
-                                    duration: 160
+                                    duration: Style.duration(160)
                                     easing.type: Easing.OutCubic
                                 }
                             }
@@ -455,9 +539,10 @@ Panel {
 
                         WheelHandler {
                             onWheel: function (event) {
-                                if (event.angleDelta.y !== 0) {
-                                    root.moveMonth(event.angleDelta.y > 0 ? -1 : 1);
-                                }
+                                var wheel = Util.wheelSteps(root.wheelAccumulator, event.angleDelta.y);
+                                root.wheelAccumulator = wheel.remainder;
+                                if (wheel.steps !== 0)
+                                    root.moveMonth(-wheel.steps);
                             }
                         }
 
@@ -468,7 +553,7 @@ Panel {
                             opacity: 1
                             Behavior on opacity {
                                 NumberAnimation {
-                                    duration: 180
+                                    duration: Style.duration(180)
                                     easing.type: Easing.OutCubic
                                 }
                             }
@@ -609,6 +694,97 @@ Panel {
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- Year progress, and a lifetime below it once a birth
+                    //      year is set. Double-clicking either one edits it.
+                    Column {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: root.gridWidth
+                        spacing: Style.space(6)
+
+                        ProgressRail {
+                            id: yearRail
+                            width: parent.width
+                            visible: !root.editingLife
+                            label: root.dayText(root.bsMode && root.todayBs ? root.todayBs.year : root.today.getFullYear())
+                            valueText: root.percentText(root.yearDone)
+                            progress: root.yearDone
+                            labelColor: theme.dim
+                            valueColor: theme.foreground
+                            barColor: theme.accent
+                            fontFamily: root.calendarFontFamily
+                            onDoubleClicked: root.startEditingLife()
+
+                            PanelToolTip {
+                                visible: yearRail.hovered && root.birthYear === 0
+                                text: strings.t("tooltip.setLife")
+                                fontFamily: root.contentFontFamily
+                            }
+                        }
+
+                        ProgressRail {
+                            width: parent.width
+                            visible: !root.editingLife && root.birthYear > 0
+                            label: root.bsMode ? strings.t("life.labelBs") : strings.t("life.label")
+                            valueText: root.percentText(progress)
+                            progress: Model.lifeProgress(root.age, root.lifeExpectancy)
+                            labelColor: theme.dim
+                            valueColor: theme.foreground
+                            barColor: theme.accent
+                            fontFamily: root.calendarFontFamily
+                            onDoubleClicked: root.startEditingLife()
+                        }
+
+                        Row {
+                            visible: root.editingLife
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            spacing: Style.space(10)
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                textFormat: Text.PlainText
+                                text: strings.t("life.born")
+                                color: theme.dim
+                                font.family: root.contentFontFamily
+                                font.pixelSize: Style.font.bodySmall
+                            }
+
+                            TextField {
+                                id: bornField
+                                width: Style.space(70)
+                                anchors.verticalCenter: parent.verticalCenter
+                                placeholderText: strings.t("life.year")
+                                foreground: root.contentForeground
+                                font.family: root.contentFontFamily
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                Keys.onPressed: function (event) {
+                                    root.handleLifeKey(event, expectancyField);
+                                }
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                textFormat: Text.PlainText
+                                text: strings.t("life.liveTo")
+                                color: theme.dim
+                                font.family: root.contentFontFamily
+                                font.pixelSize: Style.font.bodySmall
+                            }
+
+                            TextField {
+                                id: expectancyField
+                                width: Style.space(60)
+                                anchors.verticalCenter: parent.verticalCenter
+                                placeholderText: "90"
+                                foreground: root.contentForeground
+                                font.family: root.contentFontFamily
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                Keys.onPressed: function (event) {
+                                    root.handleLifeKey(event, bornField);
                                 }
                             }
                         }
